@@ -9,7 +9,6 @@ import (
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/syrlramadhan/pendaftaran-coc/dto"
-	"github.com/syrlramadhan/pendaftaran-coc/exception"
 	"github.com/syrlramadhan/pendaftaran-coc/service"
 	"github.com/syrlramadhan/pendaftaran-coc/util"
 )
@@ -34,98 +33,103 @@ func writeJSONError(w http.ResponseWriter, code int, message string) {
 	json.NewEncoder(w).Encode(response)
 }
 
-func (p *PendaftarControllerImpl) CreatePendaftar(writter http.ResponseWriter, request *http.Request, params httprouter.Params) {
-	defer func() {
-		if r := recover(); r != nil {
-			var response dto.ResponseError
-			switch err := r.(type) {
-			case exception.BadRequestHandler:
-				writter.WriteHeader(http.StatusBadRequest)
-				response = dto.ResponseError{
-					Code:    http.StatusBadRequest,
-					Message: err.Error(),
-				}
-			default:
-				writter.WriteHeader(http.StatusInternalServerError)
-				response = dto.ResponseError{
-					Code:    http.StatusInternalServerError,
-					Message: "internal server error",
-				}
-			}
-			util.WriteToResponseBody(writter, response)
-		}
-	}()
-
-	// --- Parse form ---
-	err := request.ParseMultipartForm(10 << 20)
+func (p *PendaftarControllerImpl) CreatePendaftar(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	// Parse multipart form
+	err := r.ParseMultipartForm(10 << 20) // 10 MB
 	if err != nil {
-		writeJSONError(writter, http.StatusBadRequest, "unable to parse form")
+		writeJSONError(w, http.StatusBadRequest, "unable to parse form")
 		return
 	}
 
-	// --- Ambil data form ---
+	// Ambil data form
 	pendaftarRequest := dto.PendaftarRequest{
-		NamaLengkap: request.FormValue("nama-lengkap"),
-		Email:       request.FormValue("email"),
-		NoTelp:      request.FormValue("no-telp"),
-		AsalSekolah: request.FormValue("asal-sekolah"),
-		PunyaLaptop: request.FormValue("punya-laptop"),
+		NamaLengkap: r.FormValue("nama-lengkap"),
+		Email:       r.FormValue("email"),
+		NoTelp:      r.FormValue("no-telp"),
+		AsalSekolah: r.FormValue("asal-sekolah"),
+		PunyaLaptop: r.FormValue("punya-laptop"),
 	}
 
-	// --- Ambil file ---
-	file, handler, err := request.FormFile("bukti-follow")
+	// Validasi field wajib (opsional tapi direkomendasikan)
+	if pendaftarRequest.NamaLengkap == "" || pendaftarRequest.Email == "" || pendaftarRequest.NoTelp == "" {
+		writeJSONError(w, http.StatusBadRequest, "nama, email, dan no telp wajib diisi")
+		return
+	}
+
+	// Ambil file bukti follow
+	file, handler, err := r.FormFile("bukti-follow")
 	if err != nil {
-		writeJSONError(writter, http.StatusBadRequest, "failed to read file")
+		writeJSONError(w, http.StatusBadRequest, "bukti follow wajib diunggah")
 		return
 	}
 	defer file.Close()
 
-	fileName := pendaftarRequest.Email + ".jpeg"
-	handler.Filename = fileName
+	// Generate nama file unik (gunakan email + ekstensi)
+	ext := filepath.Ext(handler.Filename)
+	if ext == "" {
+		ext = ".jpeg"
+	}
+	fileName := pendaftarRequest.Email + ext
 
-	// --- Simpan file ---
+	// Simpan file
 	uploadDir := "./uploads"
 	if _, err := os.Stat(uploadDir); os.IsNotExist(err) {
 		os.Mkdir(uploadDir, os.ModePerm)
 	}
 
-	filePath := filepath.Join(uploadDir, handler.Filename)
+	filePath := filepath.Join(uploadDir, fileName)
 	out, err := os.Create(filePath)
 	if err != nil {
-		writeJSONError(writter, http.StatusInternalServerError, "gagal menyimpan file: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "gagal menyimpan file")
 		return
 	}
 	defer out.Close()
 
 	_, err = io.Copy(out, file)
 	if err != nil {
-		writeJSONError(writter, http.StatusInternalServerError, "gagal memproses file: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "gagal memproses file")
 		return
 	}
 
-	pendaftarRequest.BuktiFollow = handler.Filename
+	pendaftarRequest.BuktiFollow = fileName
 
-	// --- Simpan ke DB ---
-	responseDTO := p.PendaftarService.CreatePendaftar(request.Context(), pendaftarRequest)
+	// Simpan ke database
+	responseDTO, err := p.PendaftarService.CreatePendaftar(r.Context(), pendaftarRequest)
+	if err != nil {
+		// Tangani error spesifik
+		if err.Error() == "email already registered" {
+			writeJSONError(w, http.StatusConflict, "email sudah terdaftar")
+		} else {
+			writeJSONError(w, http.StatusInternalServerError, "gagal mendaftar: "+err.Error())
+		}
+		return
+	}
 
-	// --- Response sukses ---
+	// Response sukses
 	response := dto.ResponseList{
-		Code:    http.StatusOK,
+		Code:    http.StatusCreated,
 		Message: "registration successful",
 		Data:    responseDTO,
 	}
-	util.WriteToResponseBody(writter, response)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	util.WriteToResponseBody(w, response)
 }
 
-func (p *PendaftarControllerImpl) ReadPendaftar(writter http.ResponseWriter, request *http.Request, params httprouter.Params) {
-	responseDTO := p.PendaftarService.ReadPendaftar(request.Context())
+func (p *PendaftarControllerImpl) ReadPendaftar(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	responseDTO, err := p.PendaftarService.ReadPendaftar(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "gagal mengambil data: "+err.Error())
+		return
+	}
+
 	response := dto.ResponseList{
 		Code:    http.StatusOK,
 		Message: "success to get data",
 		Data:    responseDTO,
 	}
-
-	util.WriteToResponseBody(writter, response)
+	w.Header().Set("Content-Type", "application/json")
+	util.WriteToResponseBody(w, response)
 }
 
 func (p *PendaftarControllerImpl) LoginAdmin(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
@@ -133,7 +137,7 @@ func (p *PendaftarControllerImpl) LoginAdmin(w http.ResponseWriter, r *http.Requ
 
 	err := json.NewDecoder(r.Body).Decode(&adminRequest)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid input")
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON input")
 		return
 	}
 
@@ -147,7 +151,7 @@ func (p *PendaftarControllerImpl) LoginAdmin(w http.ResponseWriter, r *http.Requ
 		Code:    http.StatusOK,
 		Status:  "OK",
 		Token:   token,
-		Message: "token generate successfully",
+		Message: "token generated successfully",
 	}
 
 	w.Header().Set("Content-Type", "application/json")

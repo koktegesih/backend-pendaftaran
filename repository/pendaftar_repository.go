@@ -9,6 +9,6 @@ import (
 
 type PendaftarRepository interface {
 	CreatePendaftar(ctx context.Context, tx *sql.Tx, pendaftar model.Pendaftar) (model.Pendaftar, error)
-	ReadPendaftar(ctx context.Context, tx *sql.Tx) []model.Pendaftar
-	EmailExists(ctx context.Context, tx *sql.Tx, email string) bool
+	ReadPendaftar(ctx context.Context, tx *sql.Tx) ([]model.Pendaftar, error)
+	EmailExists(ctx context.Context, tx *sql.Tx, email string) (bool, error)
 }

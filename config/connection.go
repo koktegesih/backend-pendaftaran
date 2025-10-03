@@ -3,20 +3,29 @@ package config
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "github.com/go-sql-driver/mysql"
+	"github.com/joho/godotenv"
 )
 
 func ConnectToDatabase() (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "./database/pendaftar.db")
+	// Load .env
+	_ = godotenv.Load()
+
+	dsn := os.Getenv("DATABASE")
+	if dsn == "" {
+		return nil, fmt.Errorf("missing DATABASE environment variable")
+	}
+
+	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %v", err)
 	}
 
-	err = db.Ping()
-	if err != nil {
-		return nil, fmt.Errorf("an error occurred while connecting to the database: %v", err)
+	if err := db.Ping(); err != nil {
+		return nil, fmt.Errorf("database ping failed: %v", err)
 	}
 
 	db.SetConnMaxLifetime(time.Minute * 3)

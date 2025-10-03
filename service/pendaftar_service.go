@@ -7,7 +7,7 @@ import (
 )
 
 type PendaftarService interface {
-	CreatePendaftar(ctx context.Context, pendaftarRequest dto.PendaftarRequest) dto.PendaftarResponse
-	ReadPendaftar(ctx context.Context) []dto.PendaftarResponse
+	CreatePendaftar(ctx context.Context, pendaftarRequest dto.PendaftarRequest) (dto.PendaftarResponse, error)
+	ReadPendaftar(ctx context.Context) ([]dto.PendaftarResponse, error)
 	LoginAdmin(ctx context.Context, adminRequest dto.AdminRequest) (string, error)
 }

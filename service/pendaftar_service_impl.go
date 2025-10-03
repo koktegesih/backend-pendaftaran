@@ -9,7 +9,6 @@ import (
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/google/uuid"
-	"github.com/joho/godotenv"
 	"github.com/syrlramadhan/pendaftaran-coc/dto"
 	"github.com/syrlramadhan/pendaftaran-coc/model"
 	"github.com/syrlramadhan/pendaftaran-coc/repository"
@@ -31,14 +30,17 @@ func NewPendaftarService(pendaftarRepo repository.PendaftarRepository, db *sql.D
 	}
 }
 
-func (p *PendaftarServiceImpl) CreatePendaftar(ctx context.Context, pendaftarRequest dto.PendaftarRequest) dto.PendaftarResponse {
-	tx, err := p.DB.Begin()
+func (p *PendaftarServiceImpl) CreatePendaftar(ctx context.Context, pendaftarRequest dto.PendaftarRequest) (dto.PendaftarResponse, error) {
+	tx, err := p.DB.BeginTx(ctx, nil)
 	if err != nil {
-		panic(err)
+		return dto.PendaftarResponse{}, fmt.Errorf("failed to start transaction: %w", err)
 	}
 	defer util.CommitOrRollBack(tx)
 
-	validation.ValidateIfEmailExist(ctx, tx, p.PendaftarRepository, pendaftarRequest.Email)
+	// ✅ Gunakan validator untuk cek email
+	if err := validation.ValidateIfEmailExist(ctx, tx, p.PendaftarRepository, pendaftarRequest.Email); err != nil {
+		return dto.PendaftarResponse{}, err // akan berisi "email already exists" sebagai error
+	}
 
 	pendaftar := model.Pendaftar{
 		Id:          uuid.New().String(),
@@ -50,24 +52,32 @@ func (p *PendaftarServiceImpl) CreatePendaftar(ctx context.Context, pendaftarReq
 		PunyaLaptop: pendaftarRequest.PunyaLaptop,
 	}
 
-	validation.ValidateIfNull(pendaftar)
-
-	createPendaftar, err := p.PendaftarRepository.CreatePendaftar(ctx, tx, pendaftar)
-	if err != nil {
-		panic(err)
+	// ✅ Gunakan validator untuk cek field wajib
+	if err := validation.ValidateIfNull(pendaftar); err != nil {
+		return dto.PendaftarResponse{}, err
 	}
 
-	return util.ToPendaftarResponse(createPendaftar)
+	createdPendaftar, err := p.PendaftarRepository.CreatePendaftar(ctx, tx, pendaftar)
+	if err != nil {
+		return dto.PendaftarResponse{}, fmt.Errorf("failed to create pendaftar: %w", err)
+	}
+
+	return util.ToPendaftarResponse(createdPendaftar), nil
 }
 
-func (p *PendaftarServiceImpl) ReadPendaftar(ctx context.Context) []dto.PendaftarResponse {
-	tx, err := p.DB.Begin()
+func (p *PendaftarServiceImpl) ReadPendaftar(ctx context.Context) ([]dto.PendaftarResponse, error) {
+	tx, err := p.DB.BeginTx(ctx, nil)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("failed to start transaction: %w", err)
 	}
-	pendaftar := p.PendaftarRepository.ReadPendaftar(ctx, tx)
+	defer util.CommitOrRollBack(tx)
 
-	return util.ToPendaftarListResponse(pendaftar)
+	pendaftarList, err := p.PendaftarRepository.ReadPendaftar(ctx, tx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read pendaftars: %w", err)
+	}
+
+	return util.ToPendaftarListResponse(pendaftarList), nil
 }
 
 type Claims struct {
@@ -77,7 +87,6 @@ type Claims struct {
 
 func (p *PendaftarServiceImpl) GenerateJWT(username string) (string, error) {
 	expirationTime := time.Now().Add(5 * time.Minute)
-
 	claims := &Claims{
 		User: username,
 		StandardClaims: jwt.StandardClaims{
@@ -85,33 +94,25 @@ func (p *PendaftarServiceImpl) GenerateJWT(username string) (string, error) {
 			Issuer:    "go-auth-example",
 		},
 	}
-
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-
 	return token.SignedString(jwtKey)
 }
 
 func (p *PendaftarServiceImpl) LoginAdmin(ctx context.Context, adminRequest dto.AdminRequest) (string, error) {
-	errEnv := godotenv.Load()
-	if errEnv != nil {
-		panic(errEnv)
-	}
 	userAdmin := os.Getenv("USER_ADMIN")
 	passAdmin := os.Getenv("PASS_ADMIN")
-	tx, err := p.DB.Begin()
-	if err != nil {
-		return "", fmt.Errorf("failed to start transaction: %v", err)
+
+	if userAdmin == "" || passAdmin == "" {
+		return "", fmt.Errorf("admin credentials not configured in environment")
 	}
-	defer util.CommitOrRollBack(tx)
-	if userAdmin == adminRequest.User && passAdmin == adminRequest.Pass {
-		fmt.Println("Login berhasil!")
-	} else {
-		return "", fmt.Errorf("invalid email or password")
+
+	if userAdmin != adminRequest.User || passAdmin != adminRequest.Pass {
+		return "", fmt.Errorf("invalid username or password")
 	}
 
 	token, err := p.GenerateJWT(adminRequest.User)
 	if err != nil {
-		return "", fmt.Errorf("failed to generate token: %v", err)
+		return "", fmt.Errorf("failed to generate JWT token: %w", err)
 	}
 
 	return token, nil

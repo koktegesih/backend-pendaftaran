@@ -14,39 +14,34 @@ import (
 )
 
 func main() {
-	errEnv := godotenv.Load()
-	if errEnv != nil {
-		panic(errEnv)
+	if err := godotenv.Load(); err != nil {
+		fmt.Println("Warning: .env file not found")
 	}
-	appPort := os.Getenv("APP_PORT")
-	fmt.Println("listened and serve to port", appPort)
 
-	sqlite, err := config.ConnectToDatabase()
-	if err != nil {
-		panic(err)
+	appPort := os.Getenv("APP_PORT")
+	if appPort == "" {
+		appPort = "8000"
 	}
+	fmt.Println("Listening on port", appPort)
+
+	db, err := config.ConnectToDatabase()
+	if err != nil {
+		panic(fmt.Errorf("database connection failed: %w", err))
+	}
+	defer db.Close()
 
 	pendaftarRepository := repository.NewPendaftarRepository()
-	pendaftarService := service.NewPendaftarService(pendaftarRepository, sqlite)
+	pendaftarService := service.NewPendaftarService(pendaftarRepository, db)
 	pendaftarController := controller.NewPendaftarController(pendaftarService)
 
 	router := httprouter.New()
-
-	// add
 	router.POST("/api/pendaftar/add", pendaftarController.CreatePendaftar)
-
-	//login
 	router.POST("/api/admin/login", pendaftarController.LoginAdmin)
-
-	//get
 	router.GET("/api/pendaftar/get", pendaftarController.ReadPendaftar)
-
-	//serve file
 	router.ServeFiles("/api/pendaftar/uploads/*filepath", http.Dir("uploads"))
-
-	//download db
 	router.ServeFiles("/api/pendaftar/database/*filepath", http.Dir("database"))
 
+	// Bungkus router dengan CORS middleware
 	handler := corsMiddleware(router)
 
 	server := http.Server{
@@ -54,15 +49,19 @@ func main() {
 		Handler: handler,
 	}
 
-	errServe := server.ListenAndServe()
-	if errServe != nil {
-		panic(errServe)
+	fmt.Println("Server started successfully")
+	if err := server.ListenAndServe(); err != nil {
+		panic(fmt.Errorf("server failed: %w", err))
 	}
 }
 
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		frontendURL := os.Getenv("FRONTEND_URL")
+		if frontendURL == "" {
+			frontendURL = "*" 
+		}
+		w.Header().Set("Access-Control-Allow-Origin", frontendURL)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
