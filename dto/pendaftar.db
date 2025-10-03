@@ -1,0 +1,12 @@
+CREATE DATABASE pendaftar_db;
+USE pendaftar_db;
+CREATE TABLE pendaftars (
+    id VARCHAR(255),
+    nama_lengkap VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    no_telp VARCHAR(20) NOT NULL,
+    bukti_follow VARCHAR(255) NOT NULL,
+    asal_sekolah VARCHAR(255) NOT NULL DEFAULT 'no data',
+    punya_laptop VARCHAR(10),
+    CONSTRAINT PENDAFTARS_PK PRIMARY KEY (id)
+);
